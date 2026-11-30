@@ -47,9 +47,8 @@ test("Quản trị PC: thanh bên đủ mục, mở từng trang, ngăn người
     // 18/10 (bản vẽ 135e): cột Đang dùng app — chấm xanh / đỏ + đếm số người đang mở app
     await expect(page.getByTestId("pc-user-online").first()).toBeVisible();
     await expect(page.getByTestId("pc-users-online")).toContainText("đang dùng app");
-    // 30/11: danh sách mặc định xếp người mới dùng app lên đầu → tìm đúng tài khoản test (e2e_tester) rồi mở
-    await page.getByTestId("pc-users-search").fill("e2e_tester");
-    await expect(page.getByTestId("pc-user-row").first()).toContainText("e2e_tester");
+    // 30/11: mặc định xếp người mới dùng app lên đầu → chọn "Mới đăng ký trước" để dòng đầu là khách test như cũ
+    await page.getByTestId("pc-users-sort").selectOption("created");
     await page.getByTestId("pc-user-row").first().click();
     const drawer = page.getByTestId("pc-user-drawer");
     await expect(drawer).toBeVisible();
