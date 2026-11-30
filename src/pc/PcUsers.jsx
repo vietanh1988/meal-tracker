@@ -68,6 +68,7 @@ export function PcUsers({ top, currentUserId, isSuperAdmin }) {
   const [online, setOnline] = useState(() => new Set());
   const [lastAt, setLastAt] = useState({});
   const [onlineF, setOnlineF] = useState("");
+  const [sortBy, setSortBy] = useState("active"); // 30/11: mặc định người mới dùng app gần nhất lên đầu
   useEffect(() => watchPresence(setOnline), []);
   useEffect(() => {
     let alive = true;
@@ -79,16 +80,25 @@ export function PcUsers({ top, currentUserId, isSuperAdmin }) {
     setErr(null);
     const { data, error } = await supabase.rpc("admin_list_users", {
       p_search: search || null, p_status: status || null, p_tier: tier || null, p_role: role || null, p_expiry: expiry || null,
-      p_date_from: null, p_date_to: null, p_sort: "created_at", p_sort_dir: "desc", p_limit: PAGE, p_offset: page * PAGE,
+      p_date_from: null, p_date_to: null, p_sort: "created_at", p_sort_dir: "desc", p_limit: 2000, p_offset: 0,
     });
     if (error) { console.error("admin_list_users error:", error); setErr(error.message || "Lỗi tải danh sách"); setRows([]); setTotal(0); return; }
     setRows(data || []); setTotal((data && data[0] && Number(data[0].total_count)) || 0);
-  }, [search, status, tier, role, expiry, page]);
+  }, [search, status, tier, role, expiry]);
   useEffect(() => { const t = setTimeout(fetchUsers, 300); return () => clearTimeout(t); }, [fetchUsers]);
-  useEffect(() => { setPage(0); }, [search, status, tier, role, expiry]);
+  useEffect(() => { setPage(0); }, [search, status, tier, role, expiry, onlineF, sortBy]);
 
-  const pages = Math.max(1, Math.ceil(total / PAGE));
-  const filtered = search || tier || status || role || expiry;
+  // 30/11 (chủ dự án: "tôi méo biết ai mới onl, ai bỏ"): lọc + sắp theo lần dùng app cuối, làm trên cả danh sách rồi mới chia trang
+  const seen = (u) => (online.has(u.id) ? Infinity : lastAt[u.id] ? new Date(lastAt[u.id]).getTime() : 0);
+  const idleH = (u) => (lastAt[u.id] ? (Date.now() - new Date(lastAt[u.id]).getTime()) / 3600000 : Infinity);
+  const OF = { on: (u) => online.has(u.id), d1: (u) => online.has(u.id) || idleH(u) <= 24, d7: (u) => online.has(u.id) || idleH(u) <= 168, gone: (u) => !online.has(u.id) && idleH(u) > 168, off: (u) => !online.has(u.id) };
+  const list = (rows || []).filter((u) => !onlineF || OF[onlineF](u));
+  if (sortBy === "active") list.sort((a, b) => seen(b) - seen(a));
+  else if (sortBy === "idle") list.sort((a, b) => (seen(a) || Infinity) - (seen(b) || Infinity));
+  const shown = onlineF ? list.length : total;
+  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  const pageRows = list.slice(page * PAGE, page * PAGE + PAGE);
+  const filtered = search || tier || status || role || expiry || onlineF;
 
   return (
     <>
@@ -98,12 +108,13 @@ export function PcUsers({ top, currentUserId, isSuperAdmin }) {
           <SearchBox value={search} onChange={setSearch} placeholder="Tìm tên, email…" width={200} testid="pc-users-search" />
           <FilterSelect label="Gói" value={tier} onChange={setTier} testid="pc-users-f-tier" options={[{ v: "", label: "Tất cả" }, { v: "free", label: "Free" }, { v: "trial", label: "Trial" }, { v: "premium", label: "Premium" }]} />
           <FilterSelect label="Trạng thái" value={status} onChange={setStatus} testid="pc-users-f-status" options={[{ v: "", label: "Tất cả" }, { v: "active", label: "Hoạt động" }, { v: "locked", label: "Bị khoá" }]} />
-          <FilterSelect label="Đang dùng app" value={onlineF} onChange={setOnlineF} testid="pc-users-f-online" options={[{ v: "", label: "Tất cả" }, { v: "on", label: "Đang dùng" }, { v: "off", label: "Offline" }]} />
+          <FilterSelect label="Hoạt động" value={onlineF} onChange={setOnlineF} testid="pc-users-f-online" options={[{ v: "", label: "Tất cả" }, { v: "on", label: "Đang dùng app" }, { v: "d1", label: "Dùng trong 24 giờ" }, { v: "d7", label: "Dùng trong 7 ngày" }, { v: "gone", label: "Bỏ quá 7 ngày" }, { v: "off", label: "Offline" }]} />
+          <FilterSelect label="Sắp xếp" value={sortBy} onChange={setSortBy} testid="pc-users-sort" options={[{ v: "active", label: "Mới dùng app trước" }, { v: "idle", label: "Bỏ lâu nhất trước" }, { v: "created", label: "Mới đăng ký trước" }]} />
           <FilterSelect label="Vai trò" value={role} onChange={setRole} testid="pc-users-f-role" options={[{ v: "", label: "Tất cả" }, { v: "user", label: "User" }, { v: "admin", label: "Admin" }]} />
           <FilterSelect label="Hạn dùng" value={expiry} onChange={setExpiry} testid="pc-users-f-expiry" options={[{ v: "", label: "Tất cả" }, { v: "expiring_7d", label: "Sắp hết hạn (7 ngày)" }, { v: "expired", label: "Đã hết hạn" }]} />
-          {filtered && <Btn kind="light" onClick={() => { setSearch(""); setTier(""); setStatus(""); setRole(""); setExpiry(""); }} testid="pc-users-clear" style={{ height: 36 }}>Xoá lọc</Btn>}
+          {filtered && <Btn kind="light" onClick={() => { setSearch(""); setTier(""); setStatus(""); setRole(""); setExpiry(""); setOnlineF(""); }} testid="pc-users-clear" style={{ height: 36 }}>Xoá lọc</Btn>}
           <span data-testid="pc-users-count" style={{ marginLeft: "auto", fontSize: 12, color: PC.t3, whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <span data-testid="pc-users-online" style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "#15803D", fontWeight: 800 }}><Dot on />{online.size} đang dùng app</span>· {vnInt(total)} user
+            <span data-testid="pc-users-online" style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "#15803D", fontWeight: 800 }}><Dot on />{online.size} đang dùng app</span>· {vnInt(shown)} user
             {pages > 1 && <>· trang {page + 1}/{pages}
               <Btn kind="light" style={{ height: 28, padding: "0 10px" }} disabled={page === 0} onClick={() => setPage((p) => p - 1)} title="Trang trước">‹</Btn>
               <Btn kind="light" style={{ height: 28, padding: "0 10px" }} disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)} title="Trang sau">›</Btn></>}
@@ -114,7 +125,7 @@ export function PcUsers({ top, currentUserId, isSuperAdmin }) {
           <div style={headRow(COLS)}><span>ĐANG DÙNG APP</span><span>NGƯỜI DÙNG</span><span>GÓI</span><span>HẾT HẠN</span><span>TRẠNG THÁI</span><span>HOẠT ĐỘNG CUỐI</span><span>VAI TRÒ</span></div>
           {rows == null && <Loading />}
           {rows && rows.length === 0 && !err && <div data-testid="pc-users-empty" style={{ padding: 20, textAlign: "center", fontSize: 13, color: PC.t3 }}>Không tìm thấy người dùng nào.</div>}
-          {(rows || []).filter((u) => !onlineF || (onlineF === "on") === online.has(u.id)).map((u, i, arr) => {
+          {pageRows.map((u, i, arr) => {
             const [tl, tt] = TIER[u.tier] || [u.tier || "Free", "gray"];
             const r = roleOf(u);
             return (
